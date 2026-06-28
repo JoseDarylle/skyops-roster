@@ -9,11 +9,11 @@
   </div>
 
   <div v-else class="app-shell">
-    <Sidebar :active="activePage" @change="activePage = $event" />
+    <Sidebar :active="activePage" @change="changePage" />
 
     <main class="main">
       <div class="logout-row no-print">
-        <span>Logged in as: {{ user.email }}</span>
+        <span>Logged in as: {{ user.email }} | Role: {{ role }}</span>
         <button class="logout-btn" @click="logout">Logout</button>
       </div>
 
@@ -40,6 +40,7 @@
       <DailyRoster
         v-if="activePage === 'roster'"
         :staff-list="staffList"
+        :can-edit="canEditRoster"
         v-model:maxims="maxims"
         v-model:supervisors="supervisors"
         v-model:duties="duties"
@@ -48,7 +49,7 @@
       />
 
       <StaffManager
-        v-if="activePage === 'staff'"
+        v-if="activePage === 'staff' && role === 'admin'"
         :staff-list="staffList"
         @refresh="refreshAll"
       />
@@ -62,7 +63,14 @@
         :duties="duties"
       />
 
-      <SettingsPanel v-if="activePage === 'settings'" />
+      <SettingsPanel v-if="activePage === 'settings' && role === 'admin'" />
+
+      <section
+        v-if="(activePage === 'staff' || activePage === 'settings') && role !== 'admin'"
+        class="alert error"
+      >
+        You do not have permission to access this page.
+      </section>
 
       <RosterPreview
         class="print-only print-area"
@@ -94,6 +102,7 @@ const today = new Date().toISOString().split('T')[0]
 
 const checkingSession = ref(true)
 const user = ref(null)
+const role = ref('guest')
 
 const activePage = ref('roster')
 const rosterDate = ref(localStorage.getItem('skyops_v2_date') || today)
@@ -113,6 +122,10 @@ const notes = ref('')
 
 const loading = ref(false)
 const errorMessage = ref('')
+
+const canEditRoster = computed(() => {
+  return role.value === 'admin' || role.value === 'supervisor'
+})
 
 const assignmentRows = computed(() => {
   const rows = []
@@ -153,17 +166,22 @@ const assignmentRows = computed(() => {
 onMounted(async () => {
   const { data } = await supabase.auth.getSession()
   user.value = data.session?.user || null
-  checkingSession.value = false
 
   if (user.value) {
+    await loadRole()
     await refreshAll()
   }
+
+  checkingSession.value = false
 
   supabase.auth.onAuthStateChange(async (_event, session) => {
     user.value = session?.user || null
 
     if (user.value) {
+      await loadRole()
       await refreshAll()
+    } else {
+      role.value = 'guest'
     }
   })
 })
@@ -172,11 +190,37 @@ watch(rosterDate, value => {
   localStorage.setItem('skyops_v2_date', value)
 })
 
+async function loadRole() {
+  role.value = 'guest'
+
+  if (!user.value) return
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('role')
+    .eq('id', user.value.id)
+    .single()
+
+  if (!error && data?.role) {
+    role.value = data.role
+  }
+}
+
+function changePage(page) {
+  if ((page === 'staff' || page === 'settings') && role.value !== 'admin') {
+    activePage.value = 'roster'
+    return
+  }
+
+  activePage.value = page
+}
+
 async function handleLoggedIn() {
   const { data } = await supabase.auth.getSession()
   user.value = data.session?.user || null
 
   if (user.value) {
+    await loadRole()
     await refreshAll()
   }
 }
@@ -184,6 +228,8 @@ async function handleLoggedIn() {
 async function logout() {
   await supabase.auth.signOut()
   user.value = null
+  role.value = 'guest'
+  activePage.value = 'roster'
   staffList.value = []
   maxims.value = Array(25).fill('')
   supervisors.value = Array(4).fill('')
@@ -275,6 +321,11 @@ async function loadRoster() {
 }
 
 async function saveRoster() {
+  if (!canEditRoster.value) {
+    errorMessage.value = 'You do not have permission to save roster.'
+    return
+  }
+
   loading.value = true
   errorMessage.value = ''
 
