@@ -1,8 +1,22 @@
 <template>
-  <div class="app-shell">
+  <LoginPage
+    v-if="checkingSession === false && !user"
+    @logged-in="handleLoggedIn"
+  />
+
+  <div v-else-if="checkingSession" class="loading-screen">
+    Loading SkyOps...
+  </div>
+
+  <div v-else class="app-shell">
     <Sidebar :active="activePage" @change="activePage = $event" />
 
     <main class="main">
+      <div class="logout-row no-print">
+        <span>Logged in as: {{ user.email }}</span>
+        <button class="logout-btn" @click="logout">Logout</button>
+      </div>
+
       <Topbar
         :active-page="activePage"
         :roster-date="rosterDate"
@@ -65,6 +79,8 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { supabase } from './services/supabase'
+
+import LoginPage from './components/LoginPage.vue'
 import Sidebar from './components/Sidebar.vue'
 import Topbar from './components/Topbar.vue'
 import Dashboard from './components/Dashboard.vue'
@@ -75,6 +91,9 @@ import SettingsPanel from './components/SettingsPanel.vue'
 import RosterPreview from './components/RosterPreview.vue'
 
 const today = new Date().toISOString().split('T')[0]
+
+const checkingSession = ref(true)
+const user = ref(null)
 
 const activePage = ref('roster')
 const rosterDate = ref(localStorage.getItem('skyops_v2_date') || today)
@@ -132,12 +151,44 @@ const assignmentRows = computed(() => {
 })
 
 onMounted(async () => {
-  await refreshAll()
+  const { data } = await supabase.auth.getSession()
+  user.value = data.session?.user || null
+  checkingSession.value = false
+
+  if (user.value) {
+    await refreshAll()
+  }
+
+  supabase.auth.onAuthStateChange(async (_event, session) => {
+    user.value = session?.user || null
+
+    if (user.value) {
+      await refreshAll()
+    }
+  })
 })
 
 watch(rosterDate, value => {
   localStorage.setItem('skyops_v2_date', value)
 })
+
+async function handleLoggedIn() {
+  const { data } = await supabase.auth.getSession()
+  user.value = data.session?.user || null
+
+  if (user.value) {
+    await refreshAll()
+  }
+}
+
+async function logout() {
+  await supabase.auth.signOut()
+  user.value = null
+  staffList.value = []
+  maxims.value = Array(25).fill('')
+  supervisors.value = Array(4).fill('')
+  notes.value = ''
+}
 
 async function refreshAll() {
   await loadStaff()
